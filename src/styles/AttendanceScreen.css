@@ -1,0 +1,302 @@
+.attendance-header {
+  margin-bottom: 20px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid #ddd;
+  text-align: center;
+  position: relative;
+}
+
+.attendance-header h2 {
+  margin: 0 0 5px 0;
+  color: #333;
+  font-size: 24px;
+}
+
+.attendance-date {
+  margin: 0;
+  color: #999;
+  font-size: 14px;
+}
+
+.attendance-date-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 10px auto 8px;
+  max-width: 220px;
+}
+
+.date-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #666;
+}
+
+.date-picker-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #333;
+}
+
+.attendance-list {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.attendance-card {
+  display: flex;
+  flex-direction: column;
+  background: #f9f9f9;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 15px;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.person-info {
+  flex: 1;
+}
+
+.person-info h3 {
+  margin: 0 0 5px 0;
+  color: #333;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.person-service {
+  margin: 0;
+  color: #999;
+  font-size: 13px;
+}
+
+/* Attendance Flow Sections */
+.attendance-flow {
+  width: 100%;
+}
+
+/* Initial State: default absent + present */
+.default-status {
+  margin: 0 0 8px 0;
+  color: #666;
+  font-size: 13px;
+}
+
+.btn-present {
+  width: 100%;
+  padding: 12px;
+  background: #28a745;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-present:hover {
+  background: #218838;
+}
+
+/* After Come: Status + Leave button */
+.attendance-status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.status-display {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.status-label {
+  min-width: 50px;
+  font-weight: 600;
+  color: #333;
+  font-size: 13px;
+}
+
+.time-edit {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #007bff;
+}
+
+.time-edit:focus {
+  outline: none;
+  border-color: #007bff;
+  box-shadow: 0 0 5px rgba(0, 123, 255, 0.3);
+}
+
+.btn-end {
+  padding: 12px;
+  background: #ffc107;
+  color: #333;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-end:hover {
+  background: #ffb300;
+}
+
+.btn-on-time {
+  padding: 10px 12px;
+  background: #17a2b8;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-on-time:hover {
+  background: #138496;
+}
+
+.btn-mark-person {
+  width: 100%;
+  padding: 12px;
+  background: #007bff;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  margin-top: 10px;
+}
+
+.btn-mark-person:hover {
+  background: #0056b3;
+}
+
+.btn-submit {
+  width: 100%;
+  padding: 14px;
+  background: #007bff;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 10px;
+  transition: all 0.2s;
+}
+
+.btn-submit:hover {
+  background: #0056b3;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 40px 20px;
+  color: #999;
+}
+
+.empty-state p {
+  margin: 10px 0;
+  font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .attendance-card {
+    flex-wrap: wrap;
+  }
+
+  .person-info {
+    width: 100%;
+  }
+
+  .attendance-options {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Extra Schedule button in header */
+.extra-schedule-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 8px 12px;
+  background: #6f42c1;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.extra-schedule-btn:hover {
+  background: #5a32a3;
+}
+
+/* Modal styles */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+}
+.modal-content {
+  background: #fff;
+  padding: 18px;
+  border-radius: 10px;
+  width: 520px;
+  max-width: 92%;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+}
+.modal-list {
+  max-height: 360px;
+  overflow: auto;
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.modal-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 6px;
+}
+.modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* Special schedule screen tweaks */
+.special-screen .form-header {
+  text-align: left;
+  padding: 12px 16px;
+}

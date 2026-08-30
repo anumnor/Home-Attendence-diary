@@ -1,0 +1,1354 @@
+/**
+ * Dynamic utility module used by the attendance / worker detail screens.
+ * Contains salary, bonus, fine, and popup rule helpers for the app.
+ */
+export function setGlobalPopupOnly(popupKey) {
+  if (!popupKey) return false;
+  var modes = SUPPORTED_POPUP_MODES || [];
+  var map = {};
+  modes.forEach(m => { map[m] = m === popupKey ? 1 : 0; });
+  return writeGlobalPopupOverrides(map);
+}
+
+// Core feature toggles and global controls for salary, attendance, and fines.
+var DEDUCT_LOAN_FROM_SALARY = 1;
+
+var LIMIT_NORMAL_ATTENDANCE_TO_SCHEDULED_HOURS = 1;
+
+// Global absence fine toggle and default fine settings.
+var ABSENT_FINE_ENABLED = 1;
+var ABSENT_FINE_MODE = 'threshold'; // disabled | per_day | threshold | weekly | monthly | fixed
+var ABSENT_FINE_THRESHOLD = 3;
+var ABSENT_FINE_AMOUNT = 0;
+var ABSENT_FINE_PER_DAY = 0;
+
+// Global popup alert toggles for salary and installments.
+var SALARY_ALERT_ENABLED = 1; // 1 = enabled, 0 = disabled
+var INSTALLMENT_ALERT_ENABLED = 1; // 1 = enabled, 0 = disabled
+
+// Additional absence and fine configuration.
+var MONTHLY_FIXED_ABSENT_FINE = 1000;
+var APPLY_FINE_ONLY_ON_UNPAID_ABSENCE = true;
+setGlobalPopupOnly('salary');
+var APPLY_FINE_ONLY_ON_SCHEDULED_DAYS = true;
+
+// Base fallback bonus rule used when no worker-specific bonus rule is defined.
+var GLOBAL_BONUS_RULE = {
+  enabled:true,
+  mode: 'no_absent',
+  amount: 90,
+  threshold: 0,
+};
+
+// Sample popup configuration for demonstrating 21 different popup modes.
+// These are applied to worker ids 1 through 21 and can be used as a starting point.
+var TWENTY_ONE_POPUP_POSSIBILITIES = [
+  { id: 1, mode: 'salary', rule: { enabled: 1, reminderDays: 1, conditions: [{ field: 'salaryDueDays', op: '<=', value: 5 }] } },
+  { id: 2, mode: 'installment', rule: { enabled: 1, reminderDays: 2, conditions: [{ field: 'hasInstallment', op: '===', value: true }] } },
+  { id: 3, mode: 'fine', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'absentCount', op: '>', value: 2 }] } },
+  { id: 4, mode: 'bonus', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'performanceRating', op: '>=', value: 4 }] } },
+  { id: 5, mode: 'attendance', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'attendanceMissed', op: '>=', value: 1 }] } },
+  { id: 6, mode: 'paymentDue', rule: { enabled: 1, reminderDays: 3, conditions: [{ field: 'paymentDue', op: '===', value: true }] } },
+  { id: 7, mode: 'loanDue', rule: { enabled: 1, reminderDays: 5, conditions: [{ field: 'loanBalance', op: '>', value: 0 }] } },
+  { id: 8, mode: 'reminder', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'reminderEnabled', op: '===', value: true }] } },
+  { id: 9, mode: 'adminNotice', rule: { enabled: 1, reminderDays: 0, autoDismissSeconds: 15, conditions: [{ field: 'needsAdminNotice', op: '===', value: true }] } },
+  { id: 10, mode: 'maintenance', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'maintenanceRequired', op: '===', value: true }] } },
+  { id: 11, mode: 'birthday', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'isBirthday', op: '===', value: true }] } },
+  { id: 12, mode: 'anniversary', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'isAnniversary', op: '===', value: true }] } },
+  { id: 13, mode: 'contractRenewal', rule: { enabled: 1, reminderDays: 30, conditions: [{ field: 'contractExpiresInDays', op: '<=', value: 30 }] } },
+  { id: 14, mode: 'shiftChange', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'shiftChanged', op: '===', value: true }] } },
+  { id: 15, mode: 'overtime', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'overtimeHours', op: '>', value: 0 }] } },
+  { id: 16, mode: 'shortage', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'stockShortage', op: '===', value: true }] } },
+  { id: 17, mode: 'lowBalance', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'balance', op: '<', value: 100 }] } },
+  { id: 18, mode: 'paymentOverdue', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'overdueDays', op: '>', value: 0 }] } },
+  { id: 19, mode: 'scheduleChange', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'scheduleChanged', op: '===', value: true }] } },
+  { id: 20, mode: 'custom', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'customFlag', op: '===', value: true }] } },
+  { id: 21, mode: 'custom', rule: { enabled: 1, reminderDays: 0, conditions: [{ field: 'customPopupActive', op: '===', value: true }] } },
+];
+
+// Worker-specific bonus rules. Each keyed entry defines how a specific worker's bonus is calculated.
+var WORKER_BONUS_RULES = {
+  141: { enabled: false, mode: 'disabled' },
+  131: { enabled: true, mode: 'fixed', amount: 5000 },
+  111: { enabled: true, mode: 'fixed', amount: 1000 },
+  151: { enabled: true, mode: 'per_day', amount: 50 },
+  12: { enabled: true, mode: 'percentage', percentage: 10 }, // 10% of per-day salary per present day
+  11: {
+    enabled: true,
+    mode: 'tiered',
+    tiers: [
+      { threshold: 32, amount: 50 },
+      { threshold: 21, amount: 150 },
+      { threshold: 1, amount: 400 },
+    ],
+  },
+  101: { enabled: true, mode: 'daily_cap', amount:400, dailyCap: 100 },
+  161: { enabled: true, mode: 'monthly_cap', amount: 20, monthlyCap: 200 },
+  22: { enabled: true, mode: 'grace', amount: 800, graceDays: 2 },
+  141: { enabled: true, mode: 'weekly', amount: 100 },
+  12: { enabled: true, mode: 'monthly', amount: 500 },
+  142: { enabled: true, mode: 'hybrid', hybridBase: 100, hybridPerDay: 20 },
+  161: { enabled: true, mode: 'fixed_then_per_day', fixedAmount: 5, fixedFirstN: 2, perDayAmount: 10 },
+  181: { enabled: true, mode: 'points', pointsPerPresent: 1, pointValue: 5 },
+  151: { enabled: true, mode: 'threshold', threshold: 15, amount: 800 },
+  161: { enabled: true, mode: 'per_day', amount: 75 },
+  929: { enabled: true, mode: 'custom', customAmount: 78 },
+212: { enabled: true, mode: 'fixed', amount: 800 },
+  12: {
+    enabled: true,
+    mode: 'fixed',
+    amount: 800,
+    monthlyOverrides: {
+      '2026-07': {
+        amount: 900,
+        reason: 'July override bonus for worker 22',
+      },
+    },
+  },
+  1: {
+    enabled: true,
+    mode: 'custom',
+    customAmount: 780,
+    dateOverrides: {
+      '2026-07-25': {
+        amount: 850,
+        reason: 'Special date override bonus for worker 1',
+      },
+    },
+  },
+  88: {
+    enabled: true,
+    monthlyOverrides: {
+      '2026-07': {
+        amount: 700,
+        reason: 'July override bonus for worker 88',
+      },
+    },
+    dateOverrides: {
+      '2026-07-25': {
+        amount: 850,
+        reason: 'Special date override bonus for worker 88',
+      },
+    },
+  },
+  11: { enabled: true, mode: 'custom90', customAmount: 1000 },
+  119: {
+    enabled: true,
+    mode: 'tiered',
+    tiers: [
+      { threshold: 1, amount: 20 },
+      { threshold: 12, amount: 300 },
+    ],
+  },
+  210: { enabled: true, mode: 'no_absent', amount: 900 },
+};
+
+
+// Worker-specific fine rules. Each key is a worker id and values define the fine calculation behavior.
+var WORKER_FINE_RULES = {
+  4: { mode: 'per_day', threshold: 1, amount: 1000, perDayAmount: 1000, enabled: true },
+  41: { mode: 'threshold', threshold: 0, amount: 100, enabled: true },
+  3: { mode: 'per_day', threshold: 1, amount: 150, perDayAmount: 150, enabled: true },
+  14: { mode: 'per_day', threshold: 5, amount: 150, perDayAmount: 150, enabled: true },
+  5: { mode: 'fixed', amount: 300, fixedAmount: 300, enabled: true },
+  6: { mode: 'threshold', threshold: 0, amount: 250, enabled: true },
+  7: { mode: 'per_day', threshold: 2, amount: 120, perDayAmount: 120, enabled: true },
+  8: { mode: 'weekly', amount: 80, enabled: true, weeklyAmount: 80 },
+  9: { mode: 'threshold', threshold: 4, amount: 400, enabled: true },
+  10: { mode: 'per_day', threshold: 6, amount: 180, perDayAmount: 180, enabled: true },
+  11: { mode: 'monthly', amount: 500, enabled: true, monthlyAmount: 500 },
+  12: { mode: 'fixed', amount: 750, enabled: true, fixedAmount: 750 },
+  13: { mode: 'per_day', threshold: 3, amount: 90, perDayAmount: 90, enabled: true },
+  14: { mode: 'threshold', threshold: 5, amount: 350, enabled: true },
+  15: { mode: 'weekly', amount: 110, enabled: true, weeklyAmount: 110 },
+  16: { mode: 'disabled', enabled: false },
+  17: { mode: 'fixed', amount: 600, fixedAmount: 600, enabled: true },
+  18: { mode: 'weekly', amount: 90, enabled: true, weeklyAmount: 90 },
+  19: { mode: 'monthly', amount: 450, enabled: true, monthlyAmount: 450 },
+  20: { mode: 'threshold', threshold: 2, amount: 120, enabled: true },
+  21: { mode: 'percentage', percentage: 10, enabled: true }, // 10% of per-day salary per absence
+  14: {mode: 'tiered',
+    tiers: [
+      { threshold: 0, amount: 100 },
+      { threshold: 3, amount: 150 },
+      { threshold: 5, amount: 400 },
+    ],
+    enabled: true,
+  },
+  23: { mode: 'daily_cap', amount: 200, dailyCap: 150, enabled: true },
+  24: { mode: 'monthly_cap', amount: 100, monthlyCap: 500, enabled: true },
+  25: { mode: 'grace', amount: 120, graceDays: 2, enabled: true },
+  26: { mode: 'late', amount: 30, enabled: true },
+  27: { mode: 'hybrid', hybridBase: 100, hybridPerDay: 25, enabled: true },
+  28: { mode: 'fixed_then_per_day', fixedAmount: 200, fixedFirstN: 2, perDayAmount: 50, enabled: true },
+  29: { mode: 'points', pointsPerAbsence: 2, pointValue: 20, enabled: true },
+  30: { mode: 'percentage', percent: 15, enabled: true },
+};
+
+
+
+
+
+
+
+
+
+// Default popup rules for all supported popup modes.
+// These values are used when no per-worker overrides exist.
+var DEFAULT_POPUP_RULES = {
+  salary: { enabled: 1, reminderDays: 1, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  installment: { enabled: 1, reminderDays: 1, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['pay','view'] },
+  fine: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 0, actions: ['view'] },
+  bonus: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 0, actions: ['view'] },
+  attendance: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  paymentDue: { enabled: 1, reminderDays: 2, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['pay','view'] },
+  loanDue: { enabled: 1, reminderDays: 2, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['pay','view'] },
+  reminder: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['dismiss'] },
+  adminNotice: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 10, allowSnooze: 0, actions: ['acknowledge'] },
+  maintenance: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 0, actions: ['view'] },
+  birthday: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  anniversary: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  contractRenewal: { enabled: 1, reminderDays: 30, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  shiftChange: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  overtime: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 0, actions: ['view'] },
+  shortage: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  lowBalance: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['topup','view'] },
+  paymentOverdue: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 0, actions: ['pay','view'] },
+  scheduleChange: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view'] },
+  custom: { enabled: 1, reminderDays: 0, conditions: [], autoDismissSeconds: 0, allowSnooze: 1, actions: ['view','customAction'] },
+};
+
+
+
+
+// Supported fine mode types used by worker fine rule processing.
+var SUPPORTED_FINE_MODES = [
+  'disabled',
+  'per_day',
+  'threshold',
+  'weekly',
+  'monthly',
+  'fixed',
+  'custom',           // explicit custom amount
+  // additional modes
+  'percentage',       // fine as percentage of per-day salary
+  'tiered',           // tiered amounts based on counts
+  'daily_cap',        // per-day fine but capped per day
+  'monthly_cap',      // total fine capped per month
+  'grace',            // grace days before fines apply
+  'late',             // late-arrival based fines
+  'hybrid',           // fixed + per-day hybrid
+  'fixed_then_per_day', // fixed for first N then per-day afterwards
+  'points',           // points system (points -> fine)
+];
+
+var SUPPORTED_BONUS_MODES = [
+  'disabled',
+  'fixed',
+  'custom',
+  'custom90',
+  'per_day',
+  'threshold',
+  'weekly',
+  'monthly',
+  'no_absent',
+  // additional bonus modes
+  'percentage',
+  'tiered',
+  'daily_cap',
+  'monthly_cap',
+  'grace',
+  'hybrid',
+  'fixed_then_per_day',
+  'points',
+];
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// Supported popup modes derived from the default popup rule set.
+var SUPPORTED_POPUP_MODES = Object.keys(DEFAULT_POPUP_RULES);
+
+
+export function getSupportedPopupModes() {
+  return [...SUPPORTED_POPUP_MODES];
+}
+
+export function calculateAttendanceAmount(person = {}, record = {}) {
+  if (!record || record.status !== 'present') {
+    return 0;
+  }
+
+  var service = String(person?.service || '').toLowerCase();
+  var serviceKind = service.includes('newspap') || service.includes('newspaper')
+    ? 'newspaper'
+    : service.includes('milk')
+      ? 'milk'
+      : 'hourly';
+
+  if (serviceKind === 'newspaper') {
+    return Number(person?.paperPrice || person?.paper_price || 0) || 0;
+  }
+
+  if (serviceKind === 'milk') {
+    var rate = Number(record?.pricePerQuantity ?? person?.pricePerQuantity ?? person?.price_per_quantity ?? 0);
+    var pricePerQuantity = rate > 0 ? rate : 200;
+    var quantity = Number(record?.quantity ?? 0);
+    return Number.isFinite(quantity) && quantity > 0 ? quantity * pricePerQuantity : 0;
+  }
+
+  var isFixedOnceVisit = person?.worktype === 'onceVisit' && (person?.onceVisitMode || 'hour') === 'without';
+  if (isFixedOnceVisit) {
+    var amount = Number(record?.pricePerQuantity ?? person?.pricePerQuantity ?? person?.price_per_quantity ?? 0);
+    return Number.isFinite(amount) && amount > 0 ? amount : 0;
+  }
+
+  var pricePerHour = Number(person?.pricePerHour ?? person?.price_per_hour ?? 0);
+  if (pricePerHour > 0 && record?.start && record?.end) {
+    return Number(pricePerHour);
+  }
+
+  return 0;
+}
+
+export function getDeductLoanFromSalary() {
+  return DEDUCT_LOAN_FROM_SALARY === 1;
+}
+
+export function getSalaryAlertEnabled() {
+  return SALARY_ALERT_ENABLED === 1;
+}
+
+export function getInstallmentAlertEnabled() {
+  return INSTALLMENT_ALERT_ENABLED === 1;
+}
+
+export function getLimitNormalAttendanceToScheduledHours() {
+  return LIMIT_NORMAL_ATTENDANCE_TO_SCHEDULED_HOURS === 1;
+}
+
+export function getAbsentFineEnabled() {
+  return ABSENT_FINE_ENABLED === 1;
+}
+
+// LocalStorage keys for storing popup and fine rule maps.
+// These are the keys used to persist per-worker rule overrides.
+var POPUP_RULES_KEY = 'home_diary_popup_rules_v1';
+var FINE_RULES_KEY = 'home_diary_fine_rules_v1';
+
+// Read a persisted rules map from localStorage.
+// Returns an empty object when no data exists or parsing fails.
+function readStoredMap(key) {
+  try {
+    var raw = localStorage.getItem(key);
+    if (!raw) return {};
+    return JSON.parse(raw || '{}') || {};
+  } catch (e) {
+    console.warn('Failed to read stored rules for', key, e);
+    return {};
+  }
+}
+
+function writeStoredMap(key, map) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map || {}));
+    return true;
+  } catch (e) {
+    console.warn('Failed to write stored rules for', key, e);
+    return false;
+  }
+}
+
+export function getStoredPersonPopupRules(personId) {
+  var map = readStoredMap(POPUP_RULES_KEY);
+  return map?.[personId] ?? null;
+}
+
+export function setStoredPersonPopupRules(personId, rules) {
+  var map = readStoredMap(POPUP_RULES_KEY);
+  map[personId] = rules;
+  return writeStoredMap(POPUP_RULES_KEY, map);
+}
+
+export function deleteStoredPersonPopupRules(personId) {
+  var map = readStoredMap(POPUP_RULES_KEY);
+  if (map?.[personId]) {
+    delete map[personId];
+    return writeStoredMap(POPUP_RULES_KEY, map);
+  }
+  return false;
+}
+
+export function getStoredPersonFineRules(personId) {
+  var map = readStoredMap(FINE_RULES_KEY);
+  return map?.[personId] ?? null;
+}
+
+export function setStoredPersonFineRules(personId, rules) {
+  var map = readStoredMap(FINE_RULES_KEY);
+  map[personId] = rules;
+  return writeStoredMap(FINE_RULES_KEY, map);
+}
+
+export function deleteStoredPersonFineRules(personId) {
+  var map = readStoredMap(FINE_RULES_KEY);
+  if (map?.[personId]) {
+    delete map[personId];
+    return writeStoredMap(FINE_RULES_KEY, map);
+  }
+  return false;
+}
+
+// Initialize sample rules for provided IDs if not already present.
+export function initializeRulesForIds(ids = [], popupRule = {}, fineRule = {}) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  var popupMap = readStoredMap(POPUP_RULES_KEY);
+  var fineMap = readStoredMap(FINE_RULES_KEY);
+  let changed = false;
+  ids.forEach(id => {
+    var key = String(id);
+    if (!popupMap[key] && popupRule && Object.keys(popupRule).length) {
+      popupMap[key] = popupRule;
+      changed = true;
+    }
+    if (!fineMap[key] && fineRule && Object.keys(fineRule).length) {
+      fineMap[key] = fineRule;
+      changed = true;
+    }
+  });
+  if (changed) {
+    writeStoredMap(POPUP_RULES_KEY, popupMap);
+    writeStoredMap(FINE_RULES_KEY, fineMap);
+  }
+}
+
+// Example rules (as requested for IDs 11 and 99)
+// var EXAMPLE_POPUP_RULE = {
+//   salary: { enabled: 1, reminderDays: 1, conditions: [] }
+// };
+
+// var EXAMPLE_FINE_RULE = {
+//   absentFine: { enabled: 1, mode: 'threshold', threshold: 3, amount: 300, conditions: [] }
+// };
+
+// Apply example rules for IDs 11 and 99 if missing
+// initializeRulesForIds([11, 99], EXAMPLE_POPUP_RULE, EXAMPLE_FINE_RULE);
+
+/**
+ * Merge and set a specific popup rule for multiple person IDs.
+ * - `ids` can be numbers or strings
+ * - `popupKey` is one of SUPPORTED_POPUP_MODES (e.g. 'birthday', 'salary')
+ * - `rule` is the popup rule object to set/merge
+ */
+export function setPopupRuleForIds(ids = [], popupKey, rule = {}) {
+  if (!Array.isArray(ids) || !popupKey) return false;
+  var map = readStoredMap(POPUP_RULES_KEY);
+  let changed = false;
+  ids.forEach(id => {
+    var key = String(id);
+    var existing = map[key] || {};
+    var merged = { ...existing, [popupKey]: { ...(existing?.[popupKey] || {}), ...rule } };
+    map[key] = merged;
+    changed = true;
+  });
+  if (changed) return writeStoredMap(POPUP_RULES_KEY, map);
+  return false;
+}
+
+export function createPopupCondition(field, op, value) {
+  return { field, op, value };
+}
+
+export function createPopupRuleWithConditions(popupKey, conditions = [], options = {}) {
+  return {
+    enabled: options.enabled === undefined ? 1 : options.enabled,
+    reminderDays: Number(options.reminderDays || 0),
+    autoDismissSeconds: Number(options.autoDismissSeconds || 0),
+    allowSnooze: options.allowSnooze === undefined ? 1 : options.allowSnooze,
+    actions: options.actions || DEFAULT_POPUP_RULES[popupKey]?.actions || ['view'],
+    conditions: Array.isArray(conditions) ? conditions : [conditions],
+  };
+}
+
+export function setPopupRuleForIdsWithConditions(ids = [], popupKey, conditions = [], options = {}) {
+  var rule = createPopupRuleWithConditions(popupKey, conditions, options);
+  return setPopupRuleForIds(ids, popupKey, rule);
+}
+
+// Example: create a condition rule and assign it to specific IDs.
+// This lets you attach a rule that only shows the popup when context matches.
+// Example usage:
+//   setPopupRuleForIdsWithConditions(
+//     [1, 2],
+//     'birthday',
+//     [createPopupCondition('hasBirthday', '===', true)],
+//     { enabled: 1, reminderDays: 0 }
+//   );
+export function evaluateCondition(condition = {}, context = {}) {
+  if (!condition || typeof condition !== 'object') return false;
+  var { field, op, value } = condition;
+  if (!field || !op) return false;
+
+  var path = String(field).split('.');
+  let target = context;
+  for (var segment of path) {
+    if (target == null || typeof target !== 'object') {
+      target = undefined;
+      break;
+    }
+    target = target[segment];
+  }
+
+  switch (String(op)) {
+    case '==': return target == value;
+    case '===': return target === value;
+    case '!=': return target != value;
+    case '!==': return target !== value;
+    case '>': return Number(target) > Number(value);
+    case '<': return Number(target) < Number(value);
+    case '>=': return Number(target) >= Number(value);
+    case '<=': return Number(target) <= Number(value);
+    case 'in':
+      return Array.isArray(value)
+        ? value.includes(target)
+        : String(value).split(',').map(v => v.trim()).includes(String(target));
+    case 'not_in':
+      return Array.isArray(value)
+        ? !value.includes(target)
+        : !String(value).split(',').map(v => v.trim()).includes(String(target));
+    case 'exists': return target !== undefined && target !== null;
+    case 'not_exists': return target === undefined || target === null;
+    default: return false;
+  }
+}
+
+export function evaluateConditions(conditions = [], context = {}) {
+  if (!Array.isArray(conditions) || conditions.length === 0) return true;
+  return conditions.every(condition => evaluateCondition(condition, context));
+}
+
+export function shouldShowPopup(rule = {}, context = {}) {
+  if (!rule || rule.enabled !== 1) return false;
+  return evaluateConditions(rule.conditions || [], context);
+}
+
+// Example: assign/ensure `birthday` popup is enabled for IDs 1 and 2
+setPopupRuleForIds([1, 2], 'birthday', { enabled: 1, reminderDays: 0, conditions: [] });
+
+// Assign 21 different popup possibilities to IDs 1 through 21.
+// Each ID gets a distinct popup mode enabled and a sample condition.
+
+TWENTY_ONE_POPUP_POSSIBILITIES.forEach(({ id, mode, rule }) => {
+  setPopupRuleForIds([id], mode, rule);
+});
+
+// Global popup overrides (persisted). Use to enable one popup globally and
+// disable others so the rest are controlled per-person via stored rules.
+var GLOBAL_POPUP_OVERRIDES_KEY = 'home_diary_global_popup_overrides_v1';
+
+function readGlobalPopupOverrides() {
+  try {
+    var raw = localStorage.getItem(GLOBAL_POPUP_OVERRIDES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    console.warn('Failed to read global popup overrides', e);
+    return {};
+  }
+}
+
+function writeGlobalPopupOverrides(map) {
+  try {
+    localStorage.setItem(GLOBAL_POPUP_OVERRIDES_KEY, JSON.stringify(map || {}));
+    return true;
+  } catch (e) {
+    console.warn('Failed to write global popup overrides', e);
+    return false;
+  }
+}
+
+export function getGlobalPopupOverrides() {
+  return readGlobalPopupOverrides();
+}
+
+// Enable only `popupKey` globally and disable all other popup types globally.
+// Workers without a per-person rule will only see the globally-enabled popup.
+
+// Apply/merge a popup rule to all workers. If `ids` is provided it applies only
+// to those ids; otherwise it applies to all ids known in stored popup-map.
+export function applyRuleToAllWorkers(popupKey, rule = {}, ids = null) {
+  if (!popupKey || !rule) return false;
+  var map = readStoredMap(POPUP_RULES_KEY);
+  var targetIds = Array.isArray(ids) && ids.length ? ids.map(String) : Object.keys(map);
+  // If no existing ids and ids not provided, nothing to do
+  if (!targetIds || targetIds.length === 0) return false;
+  targetIds.forEach(id => {
+    var existing = map[id] || {};
+    existing[popupKey] = { ...(existing[popupKey] || {}), ...rule };
+    map[id] = existing;
+  });
+  return writeStoredMap(POPUP_RULES_KEY, map);
+}
+
+// Example: make only `salary` popup global and ensure others are per-person
+// controlled. Then apply a default birthday rule to all known workers.
+// setGlobalPopupOnly('salary');
+// applyRuleToAllWorkers('birthday', { enabled: 0 }, [/* optional ids */]);
+
+export function getAbsentFineMode() {
+  return ABSENT_FINE_MODE;
+}
+
+export function getAbsentFineThreshold() {
+  return ABSENT_FINE_THRESHOLD;
+}
+
+export function getAbsentFineAmount() {
+  return ABSENT_FINE_AMOUNT;
+}
+
+export function getAbsentFinePerDay() {
+  return ABSENT_FINE_PER_DAY;
+}
+
+export function getMonthlyFixedAbsentFine() {
+  return MONTHLY_FIXED_ABSENT_FINE;
+}
+
+export function getApplyFineOnlyOnUnpaidAbsence() {
+  return APPLY_FINE_ONLY_ON_UNPAID_ABSENCE;
+}
+
+export function getApplyFineOnlyOnScheduledDays() {
+  return APPLY_FINE_ONLY_ON_SCHEDULED_DAYS;
+}
+
+function normalizeFineMode(mode = '') {
+  var normalizedMode = String(mode || '').toLowerCase();
+  return SUPPORTED_FINE_MODES.includes(normalizedMode) ? normalizedMode : 'disabled';
+}
+
+function getWorkerFineRule(workerId = '') {
+  var workerKey = String(workerId || '').trim();
+  if (!workerKey) {
+    return null;
+  }
+
+  var rawRule = typeof WORKER_FINE_RULES !== 'undefined'
+    ? (WORKER_FINE_RULES[workerKey] || WORKER_FINE_RULES[Number(workerKey)])
+    : null;
+  if (!rawRule) {
+    return null;
+  }
+
+  var mode = normalizeFineMode(rawRule.mode);
+  var amount = Number(rawRule.amount || rawRule.perDayAmount || rawRule.per_day_amount || 0);
+  var threshold = Number(rawRule.threshold || 0);
+  var perDayAmount = Number(rawRule.perDayAmount || rawRule.per_day_amount || rawRule.per_day || 0);
+  var weeklyAmount = Number(rawRule.weeklyAmount || rawRule.weekly_amount || 0);
+  var monthlyAmount = Number(rawRule.monthlyAmount || rawRule.monthly_amount || 0);
+  var fixedAmount = Number(rawRule.fixedAmount || rawRule.fixed_amount || rawRule.amount || 0);
+  var percentage = Number(rawRule.percentage || rawRule.percent || 0);
+  var tiers = Array.isArray(rawRule.tiers) ? rawRule.tiers : rawRule.tier ? rawRule.tier : [];
+  var dailyCap = Number(rawRule.dailyCap || rawRule.daily_cap || 0);
+  var monthlyCap = Number(rawRule.monthlyCap || rawRule.monthly_cap || 0);
+  var graceDays = Number(rawRule.graceDays || rawRule.grace_days || 0);
+  var hybridBase = Number(rawRule.hybridBase || rawRule.hybrid_base || 0);
+  var hybridPerDay = Number(rawRule.hybridPerDay || rawRule.hybrid_per_day || 0) || perDayAmount || amount;
+  var fixedFirstN = Number(rawRule.fixedFirstN || rawRule.fixed_first_n || 0);
+  var pointsPerAbsence = Number(rawRule.pointsPerAbsence || rawRule.points_per_absence || 0);
+  var pointValue = Number(rawRule.pointValue || rawRule.point_value || 0);
+  var customAmount = Number(rawRule.customAmount || rawRule.custom_amount || 0);
+
+  return {
+    mode,
+    threshold,
+    amount,
+    perDayAmount,
+    weeklyAmount,
+    monthlyAmount,
+    fixedAmount,
+    percentage,
+    tiers,
+    dailyCap,
+    monthlyCap,
+    graceDays,
+    hybridBase,
+    hybridPerDay,
+    fixedFirstN,
+    pointsPerAbsence,
+    pointValue,
+    customAmount,
+  };
+}
+
+export function getSupportedFineModes() {
+  return [...SUPPORTED_FINE_MODES];
+}
+
+export function getSupportedBonusModes() {
+  return [...SUPPORTED_BONUS_MODES];
+}
+
+export function getBonusAmountForMonth({
+  absentCount = 0,
+  presentCount = 0,
+  workerId = '',
+  monthKey = '',
+  dateKey = '',
+  enabled = GLOBAL_BONUS_RULE.enabled,
+  mode = GLOBAL_BONUS_RULE.mode,
+  amount = GLOBAL_BONUS_RULE.amount,
+  threshold = GLOBAL_BONUS_RULE.threshold,
+  perDaySalary = 0,
+}) {
+  return getBonusAmount({
+    absentCount,
+    presentCount,
+    workerId,
+    monthKey,
+    dateKey,
+    enabled,
+    mode,
+    amount,
+    threshold,
+    perDaySalary,
+  });
+}
+
+export function getBonusDetailForMonth(opts = {}) {
+  return getBonusDetail(opts);
+}
+
+export function getBonusAmountForDate({
+  absentCount = 0,
+  presentCount = 0,
+  workerId = '',
+  dateKey = '',
+  enabled = GLOBAL_BONUS_RULE.enabled,
+  mode = GLOBAL_BONUS_RULE.mode,
+  amount = GLOBAL_BONUS_RULE.amount,
+  threshold = GLOBAL_BONUS_RULE.threshold,
+  perDaySalary = 0,
+}) {
+  return getBonusAmount({
+    absentCount,
+    presentCount,
+    workerId,
+    dateKey,
+    enabled,
+    mode,
+    amount,
+    threshold,
+    perDaySalary,
+  });
+}
+
+export function getBonusDetailForDate(opts = {}) {
+  return getBonusDetail(opts);
+}
+
+function normalizeBonusMode(mode = '') {
+  var normalizedMode = String(mode || '').toLowerCase();
+  return SUPPORTED_BONUS_MODES.includes(normalizedMode) ? normalizedMode : 'disabled';
+}
+
+function getWorkerBonusRule(workerId = '', monthKey = '', dateKey = '') {
+  var workerKey = String(workerId || '').trim();
+  if (!workerKey) {
+    return null;
+  }
+
+  var rawRule = typeof WORKER_BONUS_RULES !== 'undefined'
+    ? (WORKER_BONUS_RULES[workerKey] || WORKER_BONUS_RULES[Number(workerKey)])
+    : null;
+  if (!rawRule) {
+    return null;
+  }
+
+  var dateOverride = dateKey
+    ? (rawRule.dateOverrides || {})[String(dateKey).trim()]
+    : null;
+
+  if (dateOverride && Number.isFinite(Number(dateOverride.amount))) {
+    return {
+      mode: 'override',
+      amount: Number(dateOverride.amount),
+      reason: String(dateOverride.reason || '').trim(),
+    };
+  }
+
+  var monthlyOverride = monthKey
+    ? (rawRule.monthlyOverrides || {})[String(monthKey).trim()]
+    : null;
+
+  if (monthlyOverride && Number.isFinite(Number(monthlyOverride.amount))) {
+    return {
+      mode: 'override',
+      amount: Number(monthlyOverride.amount),
+      reason: String(monthlyOverride.reason || '').trim(),
+    };
+  }
+
+  if (rawRule.enabled === false) {
+    return null;
+  }
+
+  var mode = normalizeBonusMode(rawRule.mode);
+  var amount = Number(rawRule.amount || rawRule.perDayAmount || rawRule.per_day_amount || 0);
+  var threshold = Number(rawRule.threshold || 0);
+  var perDayAmount = Number(rawRule.perDayAmount || rawRule.per_day_amount || 0);
+  var percentage = Number(rawRule.percentage || rawRule.percent || 0);
+  var tiers = Array.isArray(rawRule.tiers) ? rawRule.tiers : rawRule.tier ? rawRule.tier : [];
+  var dailyCap = Number(rawRule.dailyCap || rawRule.daily_cap || 0);
+  var monthlyCap = Number(rawRule.monthlyCap || rawRule.monthly_cap || 0);
+  var graceDays = Number(rawRule.graceDays || rawRule.grace_days || 0);
+  var hybridBase = Number(rawRule.hybridBase || rawRule.hybrid_base || 0);
+  var hybridPerDay = Number(rawRule.hybridPerDay || rawRule.hybrid_per_day || 0) || perDayAmount || amount;
+  var fixedFirstN = Number(rawRule.fixedFirstN || rawRule.fixed_first_n || 0);
+  var pointsPerPresent = Number(rawRule.pointsPerPresent || rawRule.points_per_present || 0);
+  var pointValue = Number(rawRule.pointValue || rawRule.point_value || 0);
+  var customAmount = Number(rawRule.customAmount || rawRule.custom_amount || 0);
+
+  return {
+    mode,
+    amount,
+    threshold,
+    perDayAmount,
+    percentage,
+    tiers,
+    dailyCap,
+    monthlyCap,
+    graceDays,
+    hybridBase,
+    hybridPerDay,
+    fixedFirstN,
+    pointsPerPresent,
+    pointValue,
+    customAmount,
+  };
+}
+
+export function getBonusAmount({
+  absentCount = 0,
+  presentCount = 0,
+  workerId = '',
+  enabled = GLOBAL_BONUS_RULE.enabled,
+  mode = GLOBAL_BONUS_RULE.mode,
+  amount = GLOBAL_BONUS_RULE.amount,
+  threshold = GLOBAL_BONUS_RULE.threshold,
+  perDaySalary = 0,
+  monthKey = '',
+  dateKey = '',
+}) {
+  if (!enabled) {
+    return 0;
+  }
+
+  var workerRule = getWorkerBonusRule(String(workerId || '').trim(), monthKey, dateKey);
+  var effectiveMode = workerRule?.mode || mode;
+  var effectiveAmount = Number(workerRule?.amount || amount || 0);
+  var effectiveThreshold = Number(workerRule?.threshold || threshold || 0);
+  var absenceCount = Number(absentCount || 0);
+  var presenceCount = Number(presentCount || 0);
+
+  if (effectiveMode === 'no_absent') {
+    return absenceCount === 0 ? effectiveAmount : 0;
+  }
+
+  var safeNum = (v) => Number(v || 0);
+
+  if (effectiveMode === 'tiered') {
+    var tiers = Array.isArray(workerRule?.tiers) ? workerRule.tiers : [];
+    if (tiers.length) {
+      var applicable = tiers
+        .map(t => ({ threshold: safeNum(t.threshold), amount: safeNum(t.amount) }))
+        .filter(t => presenceCount >= t.threshold)
+        .sort((a, b) => b.threshold - a.threshold)[0];
+      return applicable ? applicable.amount : 0;
+    }
+    return presenceCount >= effectiveThreshold ? effectiveAmount : 0;
+  }
+
+  if (effectiveMode === 'percentage') {
+    var pct = safeNum(workerRule?.percentage || amount || 0);
+    return Math.round(presenceCount * safeNum(perDaySalary) * (pct / 100));
+  }
+
+  if (effectiveMode === 'daily_cap') {
+    var perDay = Math.min(effectiveAmount, safeNum(workerRule?.dailyCap) || effectiveAmount);
+    return perDay * presenceCount;
+  }
+
+  if (effectiveMode === 'monthly_cap') {
+    var total = effectiveAmount * presenceCount;
+    var cap = safeNum(workerRule?.monthlyCap) || 0;
+    return cap > 0 ? Math.min(total, cap) : total;
+  }
+
+  if (effectiveMode === 'grace') {
+    var grace = safeNum(workerRule?.graceDays) || 0;
+    return absenceCount <= grace ? effectiveAmount : 0;
+  }
+
+  if (effectiveMode === 'hybrid') {
+    var base = safeNum(workerRule?.hybridBase) || 0;
+    var per = safeNum(workerRule?.hybridPerDay) || effectiveAmount;
+    return base + per * presenceCount;
+  }
+
+  if (effectiveMode === 'fixed_then_per_day') {
+    var n = safeNum(workerRule?.fixedFirstN) || 0;
+    var fixed = safeNum(workerRule?.amount || workerRule?.fixedAmount || 0);
+    var per = safeNum(workerRule?.perDayAmount) || effectiveAmount;
+    if (presenceCount <= n) return fixed;
+    return fixed + per * (presenceCount - n);
+  }
+
+  if (effectiveMode === 'points') {
+    var pts = safeNum(workerRule?.pointsPerPresent) || 0;
+    var val = safeNum(workerRule?.pointValue) || effectiveAmount || 0;
+    var totalPoints = pts * presenceCount;
+    return totalPoints * val;
+  }
+
+  if (effectiveMode === 'fixed') {
+    return effectiveAmount;
+  }
+
+  if (effectiveMode === 'custom') {
+    return safeNum(workerRule?.customAmount || amount || 0);
+  }
+
+  if (effectiveMode === 'custom90') {
+    var totalDays = absenceCount + presenceCount;
+    if (totalDays <= 0) {
+      return 0;
+    }
+
+    var attendanceRate = (presenceCount / totalDays) * 100;
+    return attendanceRate >= 90 ? safeNum(workerRule?.customAmount || amount || 0) : 0;
+  }
+
+  if (effectiveMode === 'per_day') {
+    return presenceCount * effectiveAmount;
+  }
+
+  if (effectiveMode === 'threshold') {
+    return presenceCount >= effectiveThreshold ? effectiveAmount : 0;
+  }
+
+  if (effectiveMode === 'weekly') {
+    return presenceCount >= 1 ? effectiveAmount : 0;
+  }
+
+  if (effectiveMode === 'monthly') {
+    return effectiveAmount;
+  }
+
+  if (effectiveMode === 'override') {
+    return effectiveAmount;
+  }
+
+  return 0;
+}
+
+export function getBonusDetail(opts = {}) {
+  var {
+    absentCount = 0,
+    presentCount = 0,
+    workerId = '',
+    monthKey = '',
+    dateKey = '',
+    enabled = GLOBAL_BONUS_RULE.enabled,
+    mode = GLOBAL_BONUS_RULE.mode,
+    amount = GLOBAL_BONUS_RULE.amount,
+    threshold = GLOBAL_BONUS_RULE.threshold,
+    perDaySalary = 0,
+  } = opts;
+
+  var workerRule = getWorkerBonusRule(String(workerId || '').trim(), monthKey, dateKey);
+  var effectiveMode = workerRule?.mode || mode;
+  var computed = getBonusAmount({ absentCount, presentCount, workerId, enabled, mode, amount, threshold, perDaySalary, monthKey, dateKey });
+
+  var safeNum = (v) => Number(v || 0);
+  let label = '';
+
+  switch (effectiveMode) {
+    case 'no_absent':
+      label = workerRule ? `No-absent rule: pays ${safeNum(workerRule.amount || amount)}` : `No-absent rule: pays ${safeNum(amount)}`;
+      break;
+    case 'fixed':
+      label = `Fixed bonus: ${computed}`;
+      break;
+    case 'custom':
+      label = `Custom bonus: ${computed}`;
+      break;
+    case 'custom90':
+      label = `Custom 90% bonus: ${computed}`;
+      break;
+    case 'per_day':
+      label = `Per-day: ${safeNum(workerRule?.perDayAmount || amount)} × ${presentCount} = ${computed}`;
+      break;
+    case 'threshold':
+      label = `Threshold: requires ${safeNum(workerRule?.threshold || threshold)} present → pays ${computed}`;
+      break;
+    case 'weekly':
+      label = `Weekly: pays ${computed} when weekly condition met`;
+      break;
+    case 'monthly':
+      label = `Monthly: pays ${computed}`;
+      break;
+    case 'override':
+      label = workerRule ? `Override bonus: ${workerRule.reason || computed}` : `Override bonus: ${computed}`;
+      break;
+    case 'percentage': {
+      var pct = safeNum(workerRule?.percentage || workerRule?.percent || amount || 0);
+      label = `Percentage: ${pct}% of per-day salary × ${presentCount} = ${computed}`;
+      break;
+    }
+    case 'tiered': {
+      var tiers = Array.isArray(workerRule?.tiers) ? workerRule.tiers : [];
+      if (tiers.length) {
+        var applicable = tiers
+          .map(t => ({ threshold: safeNum(t.threshold), amount: safeNum(t.amount) }))
+          .filter(t => presentCount >= t.threshold)
+          .sort((a, b) => b.threshold - a.threshold)[0];
+        if (applicable) {
+          label = `Tiered: matched threshold ${applicable.threshold} → ${applicable.amount}`;
+        } else {
+          label = 'Tiered: no tier matched';
+        }
+      } else {
+        label = `Tiered fallback: threshold ${safeNum(threshold)} → pays ${computed}`;
+      }
+      break;
+    }
+    case 'daily_cap':
+      label = `Daily-cap: per-day ${safeNum(workerRule?.dailyCap) || safeNum(amount)} → total ${computed}`;
+      break;
+    case 'monthly_cap':
+      label = `Monthly-cap: capped to ${safeNum(workerRule?.monthlyCap) || 0} → total ${computed}`;
+      break;
+    case 'grace':
+      label = `Grace: allowed ${safeNum(workerRule?.graceDays) || 0} absences → pays ${computed}`;
+      break;
+    case 'hybrid':
+      label = `Hybrid: base ${safeNum(workerRule?.hybridBase)} + per-day ${safeNum(workerRule?.hybridPerDay)} × ${presentCount} = ${computed}`;
+      break;
+    case 'fixed_then_per_day':
+      label = `Fixed-first ${safeNum(workerRule?.fixedFirstN)}: fixed ${safeNum(workerRule?.fixedAmount)} then per-day ${safeNum(workerRule?.perDayAmount)} → ${computed}`;
+      break;
+    case 'points':
+      label = `Points: ${safeNum(workerRule?.pointsPerPresent)} pts × ${presentCount} × ${safeNum(workerRule?.pointValue)} = ${computed}`;
+      break;
+    default:
+      label = `Computed bonus: ${computed}`;
+  }
+
+  return {
+    amount: computed,
+    mode: effectiveMode,
+    label,
+  };
+}
+
+export function getMonthlyBonusesSummary() {
+  return Object.keys(WORKER_BONUS_RULES).map((idKey) => {
+    var id = Number(idKey);
+    var raw = WORKER_BONUS_RULES[idKey];
+    if (!raw || raw.enabled === false) return null;
+    var mode = normalizeBonusMode(raw.mode);
+    if (mode !== 'monthly') return null;
+    var amount = Number(raw.monthlyAmount || raw.amount || 0);
+    var label = `Worker ${id} — monthly bonus ${amount}`;
+    return { workerId: id, mode, amount, label };
+  }).filter(Boolean);
+}
+
+export function getAbsentFinePenalty({
+  absentCount = 0,
+  enabled = getAbsentFineEnabled(),
+  mode = getAbsentFineMode(),
+  threshold = getAbsentFineThreshold(),
+  perDaySalary = 0,
+  amount = getAbsentFineAmount(),
+  workerId = '',
+}) {
+  if (!enabled || mode === 'disabled') {
+    return 0;
+  }
+
+  var count = Number(absentCount || 0);
+  var workerRule = getWorkerFineRule(String(workerId || '').trim());
+  var effectiveMode = workerRule?.mode || mode;
+  var effectiveThreshold = Number(workerRule?.threshold || threshold || 0);
+  var fineAmount = Number(workerRule?.amount || amount || perDaySalary || 0);
+
+  // helper to safe-number
+  var safeNum = (v) => Number(v || 0);
+
+  // tiered: workerRule.tiers expected as array of { threshold, amount }
+  if (effectiveMode === 'tiered') {
+    var tiers = Array.isArray(workerRule?.tiers) ? workerRule.tiers : [];
+    if (tiers.length) {
+      // pick highest threshold that is <= count
+      var applicable = tiers
+        .map(t => ({ threshold: safeNum(t.threshold), amount: safeNum(t.amount) }))
+        .filter(t => count >= t.threshold)
+        .sort((a, b) => b.threshold - a.threshold)[0];
+      return applicable ? applicable.amount : 0;
+    }
+    // fallback to threshold behavior
+    return count >= effectiveThreshold ? fineAmount : 0;
+  }
+
+  if (effectiveMode === 'percentage') {
+    var pct = safeNum(workerRule?.percentage || amount || 0);
+    return Math.round(count * safeNum(perDaySalary) * (pct / 100));
+  }
+
+  if (effectiveMode === 'daily_cap') {
+    var perDay = Math.min(fineAmount, safeNum(workerRule?.dailyCap) || fineAmount);
+    return perDay * count;
+  }
+
+  if (effectiveMode === 'monthly_cap') {
+    var total = fineAmount * count;
+    var cap = safeNum(workerRule?.monthlyCap) || 0;
+    return cap > 0 ? Math.min(total, cap) : total;
+  }
+
+  if (effectiveMode === 'grace') {
+    var grace = safeNum(workerRule?.graceDays) || 0;
+    if (count <= grace) return 0;
+    var chargedDays = count - grace;
+    return chargedDays * fineAmount;
+  }
+
+  if (effectiveMode === 'late') {
+    var lateAmount = safeNum(workerRule?.amount || workerRule?.lateAmount || fineAmount);
+    return count * lateAmount;
+  }
+
+  if (effectiveMode === 'hybrid') {
+    var base = safeNum(workerRule?.hybridBase) || 0;
+    var per = safeNum(workerRule?.hybridPerDay) || fineAmount;
+    return base + per * count;
+  }
+
+  if (effectiveMode === 'fixed_then_per_day') {
+    var n = safeNum(workerRule?.fixedFirstN) || 0;
+    var fixed = safeNum(workerRule?.fixedAmount) || 0;
+    var per = safeNum(workerRule?.perDayAmount) || fineAmount;
+    if (count <= n) return fixed;
+    return fixed + per * (count - n);
+  }
+
+  if (effectiveMode === 'points') {
+    var pts = safeNum(workerRule?.pointsPerAbsence) || 0;
+    var val = safeNum(workerRule?.pointValue) || fineAmount || 0;
+    var totalPoints = pts * count;
+    return totalPoints * val;
+  }
+
+  if (effectiveMode === 'threshold') {
+    return count >= effectiveThreshold ? fineAmount : 0;
+  }
+
+  if (effectiveMode === 'weekly') {
+    return count >= 1 ? fineAmount : 0;
+  }
+
+  if (effectiveMode === 'monthly') {
+    return count >= 1 ? fineAmount : 0;
+  }
+
+  if (effectiveMode === 'fixed') {
+    return fineAmount;
+  }
+
+  if (effectiveMode === 'custom') {
+    return safeNum(workerRule?.customAmount || amount || 0);
+  }
+
+  if (effectiveMode === 'per_day') {
+    return count * fineAmount;
+  }
+
+  return 0;
+}
+
+
+
+
+
+export function getPayableHours(actualHours, scheduledHours) {
+  var actual = Number(actualHours || 0);
+  var scheduled = Number(scheduledHours || 0);
+
+  if (!getLimitNormalAttendanceToScheduledHours()) {
+    return actual;
+  }
+
+  if (scheduled <= 0) {
+    return actual;
+  }
+
+  return Math.min(actual, scheduled);
+}
+
+function getMonthKeyFromDateValue(value) {
+  if (!value) return '';
+
+  var raw = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return raw.slice(0, 7);
+  }
+
+  var dateLike = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if (dateLike) {
+    var [, first, second, yearText] = dateLike;
+    var firstNum = Number(first);
+    var secondNum = Number(second);
+    var year = Number(yearText.length === 2 ? `20${yearText}` : yearText);
+
+    if (Number.isFinite(year)) {
+      if (firstNum > 12 && secondNum <= 12) {
+        return `${year}-${String(secondNum).padStart(2, '0')}`;
+      }
+
+      if (secondNum > 12 && firstNum <= 12) {
+        return `${year}-${String(firstNum).padStart(2, '0')}`;
+      }
+
+      if (firstNum <= 12 && secondNum <= 12) {
+        return `${year}-${String(firstNum).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  var date = new Date(raw);
+  if (!Number.isNaN(date.getTime())) {
+    var year = date.getFullYear();
+    var month = String(date.getMonth() + 1).padStart(2, '0');
+    return `${year}-${month}`;
+  }
+
+  var fallbackMatch = raw.match(/(\d{4})[-/](\d{1,2})/);
+  if (fallbackMatch) {
+    return `${fallbackMatch[1]}-${String(Number(fallbackMatch[2])).padStart(2, '0')}`;
+  }
+
+  return raw.slice(0, 7);
+}
+
+export function allocateSalaryPayment({
+  amount,
+  currentDue = 0,
+  previousDue = 0,
+  carriedCredit = 0,
+}) {
+  var paymentAmount = Math.max(0, Number(amount || 0));
+  var currentDueAmount = Math.max(0, Number(currentDue || 0));
+  var previousDueAmount = Math.max(0, Number(previousDue || 0));
+  var creditAmount = Math.max(0, Number(carriedCredit || 0));
+
+  var useCredit = Math.min(paymentAmount, creditAmount);
+  var remainingAfterCredit = Math.max(0, paymentAmount - useCredit);
+
+  let remainingAmount = remainingAfterCredit;
+  var payToPrevious = Math.min(remainingAmount, previousDueAmount);
+  remainingAmount = Math.max(0, remainingAmount - payToPrevious);
+  var payToCurrent = Math.min(remainingAmount, currentDueAmount);
+  var extra = Math.max(0, remainingAmount - payToCurrent);
+
+  return {
+    usedCredit: useCredit,
+    payToPrevious,
+    payToCurrent,
+    extra,
+  };
+}
+
+export function getMonthPaymentTotal(paymentHistory = [], monthKey = '') {
+  var month = String(monthKey || '').trim();
+  if (!month || !Array.isArray(paymentHistory)) {
+    return 0;
+  }
+
+  return paymentHistory.reduce((sum, payment) => {
+    var paymentMonth = getMonthKeyFromDateValue(payment.payment_date || payment.created_at);
+    var paymentType = String(payment.payment_type || '').toLowerCase();
+
+    if (paymentMonth !== month) {
+      return sum;
+    }
+
+    if (paymentType.startsWith('loan') || paymentType === 'carry-over') {
+      return sum;
+    }
+
+    return sum + Number(payment.amount || 0);
+  }, 0);
+}
+
+export function calculateNextUnpaidBalance({
+  previousDue = 0,
+  currentDue = 0,
+  payToPrevious = 0,
+  payToCurrent = 0,
+}) {
+  var previousAmount = Math.max(0, Number(previousDue || 0));
+  var currentAmount = Math.max(0, Number(currentDue || 0));
+  var previousPayment = Math.max(0, Number(payToPrevious || 0));
+  var currentPayment = Math.max(0, Number(payToCurrent || 0));
+
+  var remainingPrevious = Math.max(0, previousAmount - previousPayment);
+  var remainingCurrent = Math.max(0, currentAmount - currentPayment);
+
+  return remainingPrevious + remainingCurrent;
+}
+
+export function calculateRemainingSalaryAfterExtra({
+  totalSalary = 0,
+  paidSalary = 0,
+  currentMonthLoanPaid = 0,
+  extraPayment = 0,
+}) {
+  var total = Math.max(0, Number(totalSalary || 0));
+  var paid = Math.max(0, Number(paidSalary || 0));
+  var loanPaid = Math.max(0, Number(currentMonthLoanPaid || 0));
+  var extra = Math.max(0, Number(extraPayment || 0));
+
+  return Math.max(0, total - paid - loanPaid - extra);
+}
+
+export function calculateNextMonthRemaining({
+  currentMonthDue = 0,
+  paidThisMonth = 0,
+  loanDeductionThisMonth = 0,
+}) {
+  var due = Math.max(0, Number(currentMonthDue || 0));
+  var paid = Math.max(0, Number(paidThisMonth || 0));
+  var loanDeduction = Math.max(0, Number(loanDeductionThisMonth || 0));
+  var effectivePaid = Math.max(0, paid - loanDeduction);
+
+  return Math.max(0, due - effectivePaid);
+}
+
+
